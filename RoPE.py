@@ -59,5 +59,22 @@ rope_scores = q_rotated @ k_rotated.T / (d ** 0.5)
 print("Base scores:\n", base_scores)
 print("RoPE scores:\n", rope_scores)
 
+base_weights = torch.softmax(base_scores, dim=-1)
+rope_weights = torch.softmax(rope_scores, dim=-1)
+
+print("Base attention weights:\n", base_weights)
+print("RoPE attention weights:\n", rope_weights)
+
+
+#testing out with linear attention
+def elu(x):
+    return torch.where(x>0, x, torch.exp(x) - 1)
+
+q_features = elu(q_rotated) + 1
+k_features = elu(k_rotated) + 1
+
+linear_attention_scores = q_features @ k_features.T
+linear_weights = linear_attention_scores / linear_attention_scores.sum(dim=-1, keepdim=True)
+print("Linear attention kernel weights:\n", linear_weights)
 
 
