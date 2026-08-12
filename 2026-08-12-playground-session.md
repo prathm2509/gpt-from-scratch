@@ -137,9 +137,22 @@ naive recomputes `(1, 4, 128, 128)` scores every step; cached computes
    follow-up is measuring *how much* it degrades (per-character loss past
    position 128, or a coherence proxy), not just "it runs."
 
-## Status
+## Status (updated)
 
-Everything from this session was reverted: `config.py` back to 6/384/256,
-`model.py`/`prompt.py`/`sample.py`/`viz.py` back to HEAD via `git checkout`,
-and `extrapolate.py` + `kvcache.py` deleted. The only untracked file remaining
-is the pre-existing `attention (1).ipynb`. Nothing in this note was committed.
+The code was briefly reverted (a `git checkout` + deleting `extrapolate.py` /
+`kvcache.py`) when only the config was meant to change, then **restored**. Current
+state:
+
+- `config.py` is back at the **10.7M scale** (6 layers / 384 dim / block 256) —
+  that was the intended change.
+- `model.py`, `prompt.py`, `sample.py`, `viz.py`, `extrapolate.py`, `kvcache.py`
+  are all back, and `extrapolate.py` / `kvcache.py` are re-verified (RoPE runs
+  past 128, learned-pos still `IndexError`s, KV cache 2.99x, tokens identical).
+- New in the restored version: a `build_gpt(path, device)` helper in `model.py`
+  that reads the architecture from a checkpoint (n_embd, n_layer, block_size,
+  RoPE-vs-learned, n_head from the RoPE head size) instead of from `config.py`.
+  This is why the interactive scripts now work with the 10.7M config even when
+  loading the small local checkpoints. One caveat: `build_gpt` assumes 4 heads
+  for learned-pos checkpoints (true for all local ones).
+
+Nothing has been committed.

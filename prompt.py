@@ -12,7 +12,7 @@ import torch
 import torch.nn.functional as F
 
 from data import load_data
-from model import GPT
+from model import GPT, build_gpt
 from config import GPTConfig, TrainConfig
 
 
@@ -37,18 +37,15 @@ def main():
     ap.add_argument("--tokens", type=int, default=300, help="characters to generate")
     ap.add_argument("--temp", type=float, default=0.8)
     ap.add_argument("--top-k", type=int, default=None)
+    ap.add_argument("--ckpt", default="ckpt_rope.pt", help="checkpoint to load")
     args = ap.parse_args()
 
     tcfg = TrainConfig()
     tok, _, _ = load_data("input.txt")
-    cfg = GPTConfig(vocab_size=tok.vocab_size)
-
-    model = GPT(cfg).to(tcfg.device)
-    model.load_state_dict(torch.load("ckpt.pt", map_location=tcfg.device)["model"])
-    model.eval()
+    cfg, model = build_gpt(args.ckpt, tcfg.device)
 
     n = sum(p.numel() for p in model.parameters())
-    print(f"loaded ckpt.pt | {n:,} params | device={tcfg.device}")
+    print(f"loaded {args.ckpt} | {n:,} params | device={tcfg.device}")
     print(f"tokens={args.tokens}  temp={args.temp}  top_k={args.top_k}")
     print("Type a prompt and press Enter. Blank line (or 'quit') to exit.\n")
 

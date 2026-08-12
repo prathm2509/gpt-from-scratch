@@ -15,7 +15,7 @@ import torch
 import torch.nn.functional as F
 
 from data import load_data
-from model import GPT, apply_rope
+from model import GPT, apply_rope, build_gpt
 from config import GPTConfig, TrainConfig
 
 
@@ -38,7 +38,7 @@ def attn_for_layer(attn, x):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--prompt", default="ROMEO:")
-    ap.add_argument("--ckpt", default="ckpt.pt")
+    ap.add_argument("--ckpt", default="ckpt_rope.pt")
     ap.add_argument("--layer", type=int, default=-1, help="which block's attention to show")
     ap.add_argument("--head", type=int, default=0)
     ap.add_argument("--topk", type=int, default=5)
@@ -46,17 +46,8 @@ def main():
 
     tcfg = TrainConfig()
     tok, _, _ = load_data("input.txt")
-    cfg = GPTConfig(vocab_size=tok.vocab_size)
-    model = GPT(cfg).to(tcfg.device)
-
-    try:
-        sd = torch.load(args.ckpt, map_location=tcfg.device, weights_only=False)["model"]
-        model.load_state_dict(sd)
-        print(f"loaded {args.ckpt}  ({cfg.n_layer} layers, {cfg.n_head} heads)")
-    except (FileNotFoundError, RuntimeError) as e:
-        print(f"[no matching checkpoint at {args.ckpt} - UNTRAINED model, patterns "
-              f"will be flat/uniform. That itself is worth seeing.]\n   ({type(e).__name__})")
-    model.eval()
+    cfg, model = build_gpt(args.ckpt, tcfg.device)
+    print(f"loaded {args.ckpt}  ({cfg.n_layer} layers, {cfg.n_head} heads)")
 
     def lab(i):                                   # printable label for one token id
         c = tok.decode([i])

@@ -2,6 +2,8 @@ import torch
 import torch.nn as nn
 from torch.nn import functional as F
 
+from config import GPTConfig
+
 class BigramLanguageModel(nn.Module):
     def __init__(self, vocab_size):
         super().__init__()
@@ -117,6 +119,7 @@ class MultiHeadAttention(nn.Module):
 
         # RoPE tables are constants, not parameters - buffers so they follow .to(device).
         self.use_rope = cfg.use_rope
+        self.rope_theta = cfg.rope_theta
         if self.use_rope:
             cos, sin = rope_tables(self.head_size, cfg.block_size, cfg.rope_theta)
             self.register_buffer("rope_cos", cos)
@@ -134,12 +137,27 @@ class MultiHeadAttention(nn.Module):
         # Position enters here, not at the embedding layer - and only on q/k.
         # v is left alone: position should decide WHO attends to whom, not WHAT
         # information gets passed along once they do.
+        # The cos/sin tables are precomputed for block_size positions. Feeding a
+        # longer sequence (T > block_size) needs tables on the fly - and that is
+        # the length-extrapolation test: RoPE has no lookup table to run out of,
+        # so it can rotate positions it never saw in training.
         if self.use_rope:
-            q = apply_rope(q, self.rope_cos[:T], self.rope_sin[:T])
-            k = apply_rope(k, self.rope_cos[:T], self.rope_sin[:T])
+            if T > self.rope_cos.shape[0]:
+                cos, sin = rope_tables(self.head_size, T, self.rope_theta)
+                cos, sin = cos.to(x.device), sin.to(x.device)
+            else:
+                cos, sin = self.rope_cos[:T], self.rope_sin[:T]
+            q = apply_rope(q, cos, sin)
+            k = apply_rope(k, cos, sin)
 
         att = q @ k.transpose(-2, -1) * self.head_size ** -0.5      # (B, h, T, T)
-        att = att.masked_fill(self.tril[:T, :T] == 0, float("-inf"))
+        # The causal mask is also precomputed at block_size; rebuild it for a
+        # sequence that exceeds it.
+        if T > self.tril.shape[0]:
+            tril = torch.tril(torch.ones(T, T, device=x.device))
+        else:
+            tril = self.tril[:T, :T]
+        att = att.masked_fill(tril == 0, float("-inf"))
         att = F.softmax(att, dim=-1)
         att = self.attn_dropout(att)
 
@@ -230,13 +248,44 @@ class GPT(nn.Module):
         return logits, loss
 
     @torch.no_grad()
-    def generate(self, idx, max_new_tokens):
+    def generate(self, idx, max_new_tokens, truncate=True):
         for _ in range(max_new_tokens):
-            idx_cond = idx[:, -self.cfg.block_size:]
+            # truncate=False keeps the whole context so a RoPE model can run past
+            # block_size (the length-extrapolation test). A learned-pos model
+            # cannot: its pos_emb table is only block_size rows.
+            idx_cond = idx[:, -self.cfg.block_size:] if truncate else idx
             logits, _ = self(idx_cond)
             logits = logits[:,-1,:]
             probs = F.softmax(logits,dim=-1)
             nxt = torch.multinomial(probs,num_samples=1)
             idx = torch.cat([idx, nxt], dim=1)
         
-        return idx    
+        return idx
+
+
+def build_gpt(path, device="cpu"):
+    """Build a GPT whose architecture is read from a checkpoint, not from
+    config.py - so the interactive scripts keep working regardless of what the
+    config defaults are.
+
+    The checkpoint stores everything except n_head: n_embd, vocab, n_layer,
+    block_size, and whether it uses RoPE (no pos_emb) or learned positions.
+    n_head is recovered from the RoPE table's head_size when RoPE is used; the
+    learned-pos checkpoints here are all 4-head, so that is the fallback."""
+    sd = torch.load(path, map_location=device, weights_only=False)["model"]
+    vocab, n_embd = sd["token_emb.weight"].shape
+    n_layer = sum(1 for k in sd if k.endswith("ln1.weight"))
+    use_rope = not any("pos_emb" in k for k in sd)
+    if use_rope:
+        k = next(k for k in sd if k.endswith("rope_cos"))
+        block_size, head_size = sd[k].shape
+        n_head = n_embd // head_size
+    else:
+        block_size = sd["pos_emb.weight"].shape[0]
+        n_head = 4
+    cfg = GPTConfig(vocab_size=vocab, block_size=block_size, n_layer=n_layer,
+                    n_head=n_head, n_embd=n_embd, use_rope=use_rope)
+    model = GPT(cfg).to(device)
+    model.load_state_dict(sd)
+    model.eval()
+    return cfg, model
