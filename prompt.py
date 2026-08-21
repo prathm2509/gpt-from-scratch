@@ -40,6 +40,9 @@ def main():
     ap.add_argument("--ckpt", default="ckpt_rope.pt", help="checkpoint to load")
     args = ap.parse_args()
 
+    if args.temp <= 0:
+        ap.error("--temp must be greater than 0")
+
     tcfg = TrainConfig()
     tok, _, _ = load_data("input.txt")
     cfg, model = build_gpt(args.ckpt, tcfg.device)
