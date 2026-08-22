@@ -18,12 +18,17 @@ from config import GPTConfig, TrainConfig
 
 @torch.no_grad()
 def sample(model, idx, max_new_tokens, block_size, temperature=1.0, top_k=None):
-    """Same loop as GPT.generate, plus temperature and top-k for nicer output."""
+    """Sample tokens with temperature and optional top-k filtering."""
+    if temperature <= 0:
+        raise ValueError("temperature must be > 0")
+
     for _ in range(max_new_tokens):
         idx_cond = idx[:, -block_size:]
         logits, _ = model(idx_cond)
         logits = logits[:, -1, :] / temperature
         if top_k is not None:
+            if top_k <= 0:
+                raise ValueError("top-k must be a positive integer")
             v, _ = torch.topk(logits, min(top_k, logits.size(-1)))
             logits[logits < v[:, [-1]]] = -float("inf")
         probs = F.softmax(logits, dim=-1)
